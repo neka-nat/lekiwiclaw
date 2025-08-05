@@ -1,0 +1,9 @@
+*.pyc
+*.rrd
+__pycache__/
+
+.env
+.internal/
+.venv/
+.ruff_cache/
+dist/
