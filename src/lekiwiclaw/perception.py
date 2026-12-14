@@ -24,21 +24,28 @@ def base_pixel_to_ground_xy(
     height: int = 480,
     fovy_deg: float = 70.0,
     cam_xyz: tuple[float, float, float] = (0.1016, 0.0, -0.0309),
+    cam_pitch_up_deg: float = 10.0,
     floor_z: float = -0.105,
 ) -> tuple[float, float] | None:
     """Project a base-camera pixel (u, v) onto the floor plane in base frame."""
     cx = width / 2.0
     cy = height / 2.0
     fy = (height / 2.0) / np.tan(np.deg2rad(fovy_deg / 2.0))
-    if v <= cy + 5.0:
+    # Ray in camera frame (forward=+x, left=+y, up=+z)
+    rx0 = 1.0
+    ry = -(u - cx) / fy
+    rz0 = -(v - cy) / fy
+    # Rotate optical axis upward by cam_pitch_up_deg around +y
+    pitch = np.deg2rad(cam_pitch_up_deg)
+    cp, sp = float(np.cos(pitch)), float(np.sin(pitch))
+    rx = rx0 * cp - rz0 * sp
+    rz = rx0 * sp + rz0 * cp
+    if rz >= -0.01:
         return None
-    ray_x = 1.0
-    ray_y = -(u - cx) / fy
-    ray_z = -(v - cy) / fy
-    t = (floor_z - cam_xyz[2]) / ray_z
+    t = (floor_z - cam_xyz[2]) / rz
     if t <= 0:
         return None
-    return (float(cam_xyz[0] + t * ray_x), float(cam_xyz[1] + t * ray_y))
+    return (float(cam_xyz[0] + t * rx), float(cam_xyz[1] + t * ry))
 
 
 def _largest_contour(

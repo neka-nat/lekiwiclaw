@@ -8,6 +8,7 @@ from typing import Callable
 
 import numpy as np
 
+from lekiwiclaw.calibrate import load_calibration
 from lekiwiclaw.perception import (
     Detection,
     arm_pixel_to_delta_xy,
@@ -27,16 +28,16 @@ class CollectorConfig:
     port: int = 7447
     max_items: int = 5
     floor_grasp_z: float = 0.025
-    hover_z: float = 0.09
+    hover_z: float = 0.12
     carry_z: float = 0.16
     drop_z: float = 0.14
-    grasp_x: float = 0.225
+    grasp_x: float = 0.23
     grasp_y: float = 0.0
     box_drop_x: float = 0.24
     box_drop_y: float = 0.0
     grasp_closed_cmd: float = -0.08
     grasp_open_cmd: float = 0.95
-    grasp_verify_threshold: float = 0.004
+    grasp_verify_threshold: float = 0.002
     max_grasp_retries: int = 3
     search_rot_deg_vel: float = 25.0
 
@@ -47,6 +48,7 @@ class TrashCollector:
     def __init__(self, client: SafeLeKiwiClient, config: CollectorConfig | None = None):
         self.client = client
         self.cfg = config or CollectorConfig()
+        self.calib = load_calibration()
 
     def search_for_target(
         self,
@@ -89,7 +91,14 @@ class TrashCollector:
             if det is None:
                 print(f"[approach:{label}] Lost target at iter {it + 1}.")
                 return False
-            xy = base_pixel_to_ground_xy(det.cx, det.cy)
+            # Use bottom edge (ground contact) of bbox to avoid height-induced depth bias
+            v_ground = float(det.bbox[1] + det.bbox[3])
+            xy = base_pixel_to_ground_xy(
+                det.cx,
+                v_ground,
+                cam_pitch_up_deg=self.calib.cam_pitch_up_deg,
+                floor_z=self.calib.floor_z,
+            )
             if xy is None:
                 print(f"[approach:{label}] Target above horizon.")
                 return False
@@ -119,7 +128,9 @@ class TrashCollector:
             if a_img is not None:
                 det = detect_tissue_in_arm(a_img)
                 if det is not None:
-                    dx, dy = arm_pixel_to_delta_xy(det.cx, det.cy)
+                    dx, dy = arm_pixel_to_delta_xy(
+                        det.cx, det.cy, target_px=self.calib.arm_target_px
+                    )
                     gx = float(np.clip(gx + dx, 0.18, 0.27))
                     gy = float(np.clip(gy + dy, -0.06, 0.06))
                     print(f"[pick] Wrist servo refined to ({gx:.3f}, {gy:.3f})")
