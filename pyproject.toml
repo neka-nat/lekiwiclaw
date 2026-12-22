@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.14"
 dependencies = [
     "pylekiwi>=0.13.2",
+    "rerun-sdk>=0.47.0",
     "typesafe-sdk[pil]>=0.7.6",
 ]
 

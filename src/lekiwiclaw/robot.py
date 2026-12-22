@@ -29,7 +29,14 @@ TUCK_Q: tuple[float, float, float, float, float] = (-0.17, -1.29, 1.06, 1.24, 0.
 class SafeLeKiwiClient:
     """Safe wrapper around ClientControllerWithCameraNode."""
 
-    def __init__(self, host: str = "192.168.3.73", port: int = 7447):
+    def __init__(
+        self,
+        host: str = "192.168.3.73",
+        port: int = 7447,
+        *,
+        debugger=None,
+    ):
+        self.debugger = debugger
         self.settings = Settings(
             zenoh_mode="client",
             zenoh_connect_endpoints=[f"tcp/{host}:{port}"],
@@ -138,6 +145,11 @@ class SafeLeKiwiClient:
             self.node.send_command(
                 self._wrap_arm(cmd), validity_s=5.0
             )
+            if self.debugger is not None and (i % 3 == 0 or i == steps):
+                self.debugger.log_arm_state(q, g, target_angles=q1)
+                self.debugger.log_cameras(
+                    self.node.get_base_frame(), self.node.get_arm_frame()
+                )
             time.sleep(dt)
         time.sleep(0.15)
         return self.get_arm_state()
@@ -195,7 +207,9 @@ class SafeLeKiwiClient:
         dt = 0.05
         steps = max(1, int(round(duration_s / dt)))
         cmd = BaseCommand(x_vel=x_vel, y_vel=y_vel, theta_deg_vel=theta_deg_vel)
-        for _ in range(steps):
+        if self.debugger is not None:
+            self.debugger.log_base_cmd(x_vel, y_vel, theta_deg_vel)
+        for step_idx in range(steps):
             try:
                 self._send_with_retry(lambda: self.node.send_base_command(cmd))
             except RuntimeError as e:
@@ -203,7 +217,13 @@ class SafeLeKiwiClient:
                     print(f"Warning: base command skipped due to WiFi latency: {e}")
                     break
                 raise
+            if self.debugger is not None and step_idx % 2 == 0:
+                self.debugger.log_cameras(
+                    self.node.get_base_frame(), self.node.get_arm_frame()
+                )
             time.sleep(dt)
+        if self.debugger is not None:
+            self.debugger.log_base_cmd(0.0, 0.0, 0.0)
         try:
             self._send_with_retry(
                 lambda: self.node.send_base_command(
@@ -222,10 +242,14 @@ class SafeLeKiwiClient:
             b = self.node.get_observation("base", max_age_s=0.5)
             a = self.node.get_observation("arm", max_age_s=0.5)
             if b is not None and a is not None:
+                if self.debugger is not None:
+                    self.debugger.log_cameras(b.image, a.image)
                 return b.image, a.image
             time.sleep(0.05)
         b_img = self.node.get_base_frame()
         a_img = self.node.get_arm_frame()
+        if self.debugger is not None:
+            self.debugger.log_cameras(b_img, a_img)
         return b_img, a_img
 
     def park(self) -> None:

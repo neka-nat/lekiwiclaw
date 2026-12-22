@@ -23,10 +23,29 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Use Visual Jev (typesafe-sdk) for target detection",
     )
+    parser.add_argument(
+        "--rerun",
+        action="store_true",
+        help="Spawn Rerun viewer to visualize cameras, joint states, and 3D pose",
+    )
+    parser.add_argument(
+        "--rerun-save",
+        default=None,
+        help="Optional .rrd file path to record Rerun telemetry",
+    )
     args = parser.parse_args(argv)
 
+    debugger = None
+    if args.rerun or args.rerun_save:
+        from lekiwiclaw.rerun_logger import RerunDebugger
+
+        debugger = RerunDebugger(
+            spawn=args.rerun,
+            save_path=args.rerun_save,
+        )
+
     cfg = CollectorConfig(host=args.host, port=args.port, max_items=args.max_items)
-    client = SafeLeKiwiClient(host=cfg.host, port=cfg.port)
+    client = SafeLeKiwiClient(host=cfg.host, port=cfg.port, debugger=debugger)
     jev = None
     try:
         if args.jev:

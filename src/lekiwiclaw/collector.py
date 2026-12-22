@@ -75,6 +75,8 @@ class TrashCollector:
                 det = detector(b_img)
                 if det is not None:
                     print(f"[search:{label}] Found at ({det.cx:.0f}, {det.cy:.0f}) area={det.area:.0f}")
+                    if self.client.debugger is not None:
+                        self.client.debugger.log_detection("base", label, det)
                     return det
             print(f"[search:{label}] Step {step + 1}/{max_steps}: rotating...")
             self.client.drive_base(
@@ -113,6 +115,10 @@ class TrashCollector:
             if xy is None:
                 print(f"[approach:{label}] Target above horizon.")
                 return False
+            if self.client.debugger is not None:
+                self.client.debugger.log_detection(
+                    "base", label, det, ground_xy=xy, floor_z=self.calib.floor_z
+                )
             err_x = xy[0] - target_x
             err_y = xy[1] - target_y
             dist = float(np.hypot(err_x, err_y))
@@ -139,6 +145,8 @@ class TrashCollector:
             if a_img is not None:
                 det = self._tissue_arm(a_img)
                 if det is not None:
+                    if self.client.debugger is not None:
+                        self.client.debugger.log_detection("arm", "tissue", det)
                     dx, dy = arm_pixel_to_delta_xy(
                         det.cx, det.cy, target_px=self.calib.arm_target_px
                     )
