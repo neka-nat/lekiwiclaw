@@ -45,10 +45,21 @@ class CollectorConfig:
 class TrashCollector:
     """Searches for tissue trash, picks it up, and deposits it in a cardboard box."""
 
-    def __init__(self, client: SafeLeKiwiClient, config: CollectorConfig | None = None):
+    def __init__(
+        self,
+        client: SafeLeKiwiClient,
+        config: CollectorConfig | None = None,
+        *,
+        tissue_base_detector: DetectorFn | None = None,
+        tissue_arm_detector: DetectorFn | None = None,
+        box_base_detector: DetectorFn | None = None,
+    ):
         self.client = client
         self.cfg = config or CollectorConfig()
         self.calib = load_calibration()
+        self._tissue_base = tissue_base_detector or detect_tissue_in_base
+        self._tissue_arm = tissue_arm_detector or detect_tissue_in_arm
+        self._box_base = box_base_detector or detect_box_in_base
 
     def search_for_target(
         self,
@@ -79,7 +90,7 @@ class TrashCollector:
         *,
         target_x: float,
         target_y: float,
-        tol_m: float = 0.04,
+        tol_m: float = 0.055,
         max_iters: int = 10,
     ) -> bool:
         """Visual-servo the mobile base so target sits at (target_x, target_y)."""
@@ -126,7 +137,7 @@ class TrashCollector:
             )
             _, a_img = self.client.wait_fresh_frames()
             if a_img is not None:
-                det = detect_tissue_in_arm(a_img)
+                det = self._tissue_arm(a_img)
                 if det is not None:
                     dx, dy = arm_pixel_to_delta_xy(
                         det.cx, det.cy, target_px=self.calib.arm_target_px
@@ -162,15 +173,15 @@ class TrashCollector:
     def deposit_in_box(self) -> bool:
         """Tuck with held tissue, locate box, approach, and drop inside."""
         self.client.tuck(gripper_pos=self.cfg.grasp_closed_cmd)
-        if self.search_for_target(detect_box_in_base, "box") is None:
+        if self.search_for_target(self._box_base, "box") is None:
             print("[deposit] Could not find cardboard box.")
             return False
         if not self.approach_target(
-            detect_box_in_base,
+            self._box_base,
             "box",
             target_x=self.cfg.box_drop_x,
             target_y=self.cfg.box_drop_y,
-            tol_m=0.05,
+            tol_m=0.09,
         ):
             print("[deposit] Could not align with cardboard box.")
             return False
@@ -200,11 +211,11 @@ class TrashCollector:
         collected = 0
         for item_idx in range(1, self.cfg.max_items + 1):
             print(f"=== Item {item_idx}/{self.cfg.max_items}: searching for tissue ===")
-            if self.search_for_target(detect_tissue_in_base, "tissue") is None:
+            if self.search_for_target(self._tissue_base, "tissue") is None:
                 print("No more tissue detected in room.")
                 break
             if not self.approach_target(
-                detect_tissue_in_base,
+                self._tissue_base,
                 "tissue",
                 target_x=self.cfg.grasp_x,
                 target_y=self.cfg.grasp_y,

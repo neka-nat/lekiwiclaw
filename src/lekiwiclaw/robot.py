@@ -174,13 +174,14 @@ class SafeLeKiwiClient:
             cur.joint_angles, gripper_pos, max_speed=max_speed, min_duration=0.3
         )
 
-    def _send_with_retry(self, fn, retries: int = 8):
+    def _send_with_retry(self, fn, retries: int = 12):
         for attempt in range(retries):
             try:
                 return fn()
             except RuntimeError as e:
-                if "lease expired" in str(e).lower() and attempt + 1 < retries:
-                    time.sleep(0.15)
+                if "lease" in str(e).lower() and attempt + 1 < retries:
+                    self.node._lease = None
+                    time.sleep(0.5)
                     continue
                 raise
 
@@ -195,13 +196,24 @@ class SafeLeKiwiClient:
         steps = max(1, int(round(duration_s / dt)))
         cmd = BaseCommand(x_vel=x_vel, y_vel=y_vel, theta_deg_vel=theta_deg_vel)
         for _ in range(steps):
-            self._send_with_retry(lambda: self.node.send_base_command(cmd))
+            try:
+                self._send_with_retry(lambda: self.node.send_base_command(cmd))
+            except RuntimeError as e:
+                if "lease" in str(e).lower():
+                    print(f"Warning: base command skipped due to WiFi latency: {e}")
+                    break
+                raise
             time.sleep(dt)
-        self._send_with_retry(
-            lambda: self.node.send_base_command(
-                BaseCommand(x_vel=0.0, y_vel=0.0, theta_deg_vel=0.0)
+        try:
+            self._send_with_retry(
+                lambda: self.node.send_base_command(
+                    BaseCommand(x_vel=0.0, y_vel=0.0, theta_deg_vel=0.0)
+                )
             )
-        )
+        except RuntimeError as e:
+            if "lease" not in str(e).lower():
+                raise
+            # Host expires base commands automatically after base_command_validity_s (0.5s).
         time.sleep(0.2)
 
     def wait_fresh_frames(self, timeout_s: float = 2.0):

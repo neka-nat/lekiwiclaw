@@ -150,9 +150,9 @@ def arm_pixel_to_delta_xy(
     """Convert wrist-camera pixel offset to a bounded (dx, dy) correction in base frame.
 
     In the wrist camera at top-down hover:
-      +x_img (right) corresponds to -y_base (robot right)
+      +x_img (right) corresponds to +y_base (robot left)
       +y_img (down)  corresponds to +x_base (robot forward)
     """
     dx = float(np.clip((cy - target_px[1]) * meters_per_px, -max_step_m, max_step_m))
-    dy = float(np.clip(-(cx - target_px[0]) * meters_per_px, -max_step_m, max_step_m))
+    dy = float(np.clip((cx - target_px[0]) * meters_per_px, -max_step_m, max_step_m))
     return (dx, dy)

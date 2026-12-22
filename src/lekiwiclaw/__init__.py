@@ -18,15 +18,35 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--max-items", type=int, default=5, help="Maximum tissues to collect"
     )
+    parser.add_argument(
+        "--jev",
+        action="store_true",
+        help="Use Visual Jev (typesafe-sdk) for target detection",
+    )
     args = parser.parse_args(argv)
 
     cfg = CollectorConfig(host=args.host, port=args.port, max_items=args.max_items)
     client = SafeLeKiwiClient(host=cfg.host, port=cfg.port)
+    jev = None
     try:
-        collector = TrashCollector(client, cfg)
+        if args.jev:
+            from lekiwiclaw.jev_vision import JevDetector
+
+            jev = JevDetector()
+            collector = TrashCollector(
+                client,
+                cfg,
+                tissue_base_detector=jev.detect_tissue_base,
+                tissue_arm_detector=jev.detect_tissue_arm,
+                box_base_detector=jev.detect_box_base,
+            )
+        else:
+            collector = TrashCollector(client, cfg)
         count = collector.run_loop()
         print(f"Done. Collected {count} item(s).")
     finally:
+        if jev is not None:
+            jev.close()
         client.close(park=True)
 
 
