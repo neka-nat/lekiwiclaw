@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import sys
 import time
+from pathlib import Path
 from typing import Sequence
 
 import numpy as np
@@ -39,9 +42,15 @@ class RerunDebugger:
         save_path: str | None = None,
         floor_z: float = -0.105,
     ):
+        bin_dir = str(Path(sys.executable).parent)
+        if bin_dir not in os.environ.get("PATH", "").split(os.pathsep):
+            os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
         rr.init(app_id, spawn=spawn)
         if save_path is not None:
-            rr.save(save_path)
+            if spawn:
+                rr.set_sinks(rr.GrpcSink(), rr.FileSink(save_path))
+            else:
+                rr.save(save_path)
         rr.log("world", rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
         # Draw a subtle 1x1 m floor outline at floor_z for 3D height reference
         fz = float(floor_z)

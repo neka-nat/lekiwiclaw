@@ -142,8 +142,8 @@ class SafeLeKiwiClient:
                 joint_angles=tuple(float(v) for v in q),
                 gripper_position=float(g),
             )
-            self.node.send_command(
-                self._wrap_arm(cmd), validity_s=5.0
+            self._send_with_retry(
+                lambda: self.node.send_command(self._wrap_arm(cmd), validity_s=5.0)
             )
             if self.debugger is not None and (i % 3 == 0 or i == steps):
                 self.debugger.log_arm_state(q, g, target_angles=q1)

@@ -93,15 +93,19 @@ class TrashCollector:
         target_x: float,
         target_y: float,
         tol_m: float = 0.055,
-        max_iters: int = 10,
+        max_iters: int = 12,
     ) -> bool:
         """Visual-servo the mobile base so target sits at (target_x, target_y)."""
+        last_xy: tuple[float, float] | None = None
         for it in range(max_iters):
             b_img, _ = self.client.wait_fresh_frames()
             if b_img is None:
                 continue
             det = detector(b_img)
             if det is None:
+                if last_xy is not None and last_xy[0] <= target_x + 0.08:
+                    print(f"[approach:{label}] Target at camera bottom edge (last={last_xy}); proceeding.")
+                    return True
                 print(f"[approach:{label}] Lost target at iter {it + 1}.")
                 return False
             # Use bottom edge (ground contact) of bbox to avoid height-induced depth bias
@@ -115,6 +119,7 @@ class TrashCollector:
             if xy is None:
                 print(f"[approach:{label}] Target above horizon.")
                 return False
+            last_xy = xy
             if self.client.debugger is not None:
                 self.client.debugger.log_detection(
                     "base", label, det, ground_xy=xy, floor_z=self.calib.floor_z
