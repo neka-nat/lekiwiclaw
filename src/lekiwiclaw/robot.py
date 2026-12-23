@@ -186,14 +186,14 @@ class SafeLeKiwiClient:
             cur.joint_angles, gripper_pos, max_speed=max_speed, min_duration=0.3
         )
 
-    def _send_with_retry(self, fn, retries: int = 12):
+    def _send_with_retry(self, fn, retries: int = 4):
         for attempt in range(retries):
             try:
                 return fn()
             except RuntimeError as e:
                 if "lease" in str(e).lower() and attempt + 1 < retries:
                     self.node._lease = None
-                    time.sleep(0.5)
+                    time.sleep(0.15)
                     continue
                 raise
 
