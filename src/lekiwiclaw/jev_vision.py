@@ -30,10 +30,18 @@ def load_dotenv(path: Path = Path(".env")) -> None:
 class JevDetector:
     """Persistent TypeSafe System-1 visual detector for LeKiwi cameras."""
 
-    def __init__(self, *, env_path: Path = Path(".env")):
+    def __init__(
+        self,
+        *,
+        target: str = "crumpled white tissue",
+        container: str = "open cardboard box",
+        env_path: Path = Path(".env"),
+    ):
         load_dotenv(env_path)
         if not os.environ.get("TYPESAFE_API_KEY"):
             raise RuntimeError("TYPESAFE_API_KEY is not set in environment or .env.")
+        self.target = target.strip()
+        self.container = container.strip()
         self._client = TypeSafeClient()
 
     def close(self) -> None:
@@ -93,25 +101,33 @@ class JevDetector:
             bbox=(x1, y1, bw, bh),
         )
 
-    def detect_tissue_base(self, bgr: np.ndarray) -> Detection | None:
+    def detect_target_base(self, bgr: np.ndarray) -> Detection | None:
         return self.detect(
             bgr,
-            presence_question="Is there a crumpled white tissue trash on the floor?",
-            instructions="Locate the crumpled white tissue trash on the floor.",
+            presence_question=(
+                f"Is there a {self.target} on the floor outside any {self.container}?"
+            ),
+            instructions=(
+                f"Locate the {self.target} on the floor (not inside any {self.container})."
+            ),
         )
 
-    def detect_tissue_arm(self, bgr: np.ndarray) -> Detection | None:
+    def detect_target_arm(self, bgr: np.ndarray) -> Detection | None:
         return self.detect(
             bgr,
-            presence_question="Is there a crumpled white tissue on the floor (not held in the orange gripper)?",
-            instructions="Locate the crumpled white tissue on the floor (ignore the orange gripper).",
+            presence_question=(
+                f"Is there a {self.target} on the floor (not held in the orange gripper)?"
+            ),
+            instructions=(
+                f"Locate the {self.target} on the floor (ignore the orange gripper)."
+            ),
         )
 
-    def detect_box_base(self, bgr: np.ndarray) -> Detection | None:
+    def detect_container_base(self, bgr: np.ndarray) -> Detection | None:
         return self.detect(
             bgr,
-            presence_question="Is there an open cardboard box on the floor?",
-            instructions="Locate the open cardboard box on the floor.",
+            presence_question=f"Is there a {self.container} on the floor?",
+            instructions=f"Locate the {self.container} on the floor.",
         )
 
     def verify_grasped(self, bgr_arm: np.ndarray, *, min_noul: float = 0.60) -> bool:
@@ -120,7 +136,9 @@ class JevDetector:
             state=img,
             questions={
                 "holding": Noul(
-                    instructions="Is the orange robot gripper currently holding a white tissue?"
+                    instructions=(
+                        f"Is the orange robot gripper currently holding a {self.target}?"
+                    )
                 )
             },
             extra_headers=_IMAGE_HEADERS,

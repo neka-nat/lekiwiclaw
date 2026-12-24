@@ -24,6 +24,16 @@ def main(argv: list[str] | None = None) -> None:
         help="Use Visual Jev (typesafe-sdk) for target detection",
     )
     parser.add_argument(
+        "--target",
+        default="crumpled white tissue",
+        help="Target object description for Visual Jev (e.g. 'black sock')",
+    )
+    parser.add_argument(
+        "--container",
+        default="open cardboard box",
+        help="Drop container description for Visual Jev (e.g. 'open cardboard box')",
+    )
+    parser.add_argument(
         "--rerun",
         action="store_true",
         help="Spawn Rerun viewer to visualize cameras, joint states, and 3D pose",
@@ -51,13 +61,15 @@ def main(argv: list[str] | None = None) -> None:
         if args.jev:
             from lekiwiclaw.jev_vision import JevDetector
 
-            jev = JevDetector()
+            jev = JevDetector(target=args.target, container=args.container)
             collector = TrashCollector(
                 client,
                 cfg,
-                tissue_base_detector=jev.detect_tissue_base,
-                tissue_arm_detector=jev.detect_tissue_arm,
-                box_base_detector=jev.detect_box_base,
+                target_base_detector=jev.detect_target_base,
+                target_arm_detector=jev.detect_target_arm,
+                container_base_detector=jev.detect_container_base,
+                target_label=args.target,
+                container_label=args.container,
             )
         else:
             collector = TrashCollector(client, cfg)

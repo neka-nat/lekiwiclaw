@@ -50,16 +50,20 @@ class TrashCollector:
         client: SafeLeKiwiClient,
         config: CollectorConfig | None = None,
         *,
-        tissue_base_detector: DetectorFn | None = None,
-        tissue_arm_detector: DetectorFn | None = None,
-        box_base_detector: DetectorFn | None = None,
+        target_base_detector: DetectorFn | None = None,
+        target_arm_detector: DetectorFn | None = None,
+        container_base_detector: DetectorFn | None = None,
+        target_label: str = "target",
+        container_label: str = "container",
     ):
         self.client = client
         self.cfg = config or CollectorConfig()
         self.calib = load_calibration()
-        self._tissue_base = tissue_base_detector or detect_tissue_in_base
-        self._tissue_arm = tissue_arm_detector or detect_tissue_in_arm
-        self._box_base = box_base_detector or detect_box_in_base
+        self._target_base = target_base_detector or detect_tissue_in_base
+        self._target_arm = target_arm_detector or detect_tissue_in_arm
+        self._container_base = container_base_detector or detect_box_in_base
+        self._target_label = target_label
+        self._container_label = container_label
 
     def search_for_target(
         self,
@@ -138,7 +142,7 @@ class TrashCollector:
             self.client.drive_base(x_vel=vx, y_vel=vy, duration_s=0.45)
         return False
 
-    def pick_tissue(self) -> bool:
+    def pick_target(self) -> bool:
         """Hover, refine XY with wrist camera, descend, grasp, and verify lift."""
         for attempt in range(1, self.cfg.max_grasp_retries + 1):
             gx, gy = self.cfg.grasp_x, self.cfg.grasp_y
@@ -148,10 +152,10 @@ class TrashCollector:
             )
             _, a_img = self.client.wait_fresh_frames()
             if a_img is not None:
-                det = self._tissue_arm(a_img)
+                det = self._target_arm(a_img)
                 if det is not None:
                     if self.client.debugger is not None:
-                        self.client.debugger.log_detection("arm", "tissue", det)
+                        self.client.debugger.log_detection("arm", self._target_label, det)
                     dx, dy = arm_pixel_to_delta_xy(
                         det.cx, det.cy, target_px=self.calib.arm_target_px
                     )
@@ -183,20 +187,20 @@ class TrashCollector:
             self.client.park_gripper = self.cfg.grasp_open_cmd
         return False
 
-    def deposit_in_box(self) -> bool:
-        """Tuck with held tissue, locate box, approach, and drop inside."""
+    def deposit_in_container(self) -> bool:
+        """Tuck with held target, locate container, approach, and drop inside."""
         self.client.tuck(gripper_pos=self.cfg.grasp_closed_cmd)
-        if self.search_for_target(self._box_base, "box") is None:
-            print("[deposit] Could not find cardboard box.")
+        if self.search_for_target(self._container_base, self._container_label) is None:
+            print(f"[deposit] Could not find {self._container_label}.")
             return False
         if not self.approach_target(
-            self._box_base,
-            "box",
+            self._container_base,
+            self._container_label,
             target_x=self.cfg.box_drop_x,
             target_y=self.cfg.box_drop_y,
             tol_m=0.09,
         ):
-            print("[deposit] Could not align with cardboard box.")
+            print(f"[deposit] Could not align with {self._container_label}.")
             return False
         self.client.move_to_topdown(
             (self.cfg.box_drop_x, self.cfg.box_drop_y, self.cfg.drop_z),
@@ -215,7 +219,7 @@ class TrashCollector:
         return True
 
     def run_loop(self) -> int:
-        """Continuously find and dispose of up to max_items tissues."""
+        """Continuously find and dispose of up to max_items targets."""
         self.client.ensure_torque_on()
         self.client.park_q = TUCK_Q
         self.client.park_gripper = self.cfg.grasp_open_cmd
@@ -223,26 +227,29 @@ class TrashCollector:
 
         collected = 0
         for item_idx in range(1, self.cfg.max_items + 1):
-            print(f"=== Item {item_idx}/{self.cfg.max_items}: searching for tissue ===")
-            if self.search_for_target(self._tissue_base, "tissue") is None:
-                print("No more tissue detected in room.")
+            print(
+                f"=== Item {item_idx}/{self.cfg.max_items}: "
+                f"searching for {self._target_label} ==="
+            )
+            if self.search_for_target(self._target_base, self._target_label) is None:
+                print(f"No more {self._target_label} detected in room.")
                 break
             if not self.approach_target(
-                self._tissue_base,
-                "tissue",
+                self._target_base,
+                self._target_label,
                 target_x=self.cfg.grasp_x,
                 target_y=self.cfg.grasp_y,
             ):
-                print("Failed to approach tissue; continuing search.")
+                print(f"Failed to approach {self._target_label}; continuing search.")
                 continue
-            if not self.pick_tissue():
-                print("Failed to pick tissue; continuing search.")
+            if not self.pick_target():
+                print(f"Failed to pick {self._target_label}; continuing search.")
                 self.client.tuck(gripper_pos=self.cfg.grasp_open_cmd)
                 continue
-            if self.deposit_in_box():
+            if self.deposit_in_container():
                 collected += 1
-                print(f"Deposited item #{collected} into cardboard box.")
+                print(f"Deposited item #{collected} into {self._container_label}.")
             else:
-                print("Failed to deposit into box; stopping safely.")
+                print(f"Failed to deposit into {self._container_label}; stopping safely.")
                 break
         return collected

@@ -150,7 +150,10 @@ class RerunDebugger:
             ),
         )
         if ground_xy is not None:
-            color = [80, 220, 255] if label == "tissue" else [220, 170, 80]
+            is_container = any(
+                k in label.lower() for k in ("box", "container", "cup", "bin")
+            )
+            color = [220, 170, 80] if is_container else [80, 220, 255]
             rr.log(
                 f"world/targets/{label}",
                 rr.Points3D(
