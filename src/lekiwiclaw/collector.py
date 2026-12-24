@@ -20,6 +20,7 @@ from lekiwiclaw.perception import (
 from lekiwiclaw.robot import SafeLeKiwiClient, TUCK_Q
 
 DetectorFn = Callable[[np.ndarray], Detection | None]
+GraspVerifierFn = Callable[[np.ndarray], bool]
 
 
 @dataclass
@@ -39,6 +40,10 @@ class CollectorConfig:
     grasp_open_cmd: float = 0.95
     grasp_verify_threshold: float = 0.002
     max_grasp_retries: int = 3
+    max_box_retries: int = 2
+    max_roam_waypoints: int = 2
+    roam_x_vel: float = 0.08
+    roam_duration_s: float = 1.0
     search_rot_deg_vel: float = 25.0
 
 
@@ -53,6 +58,7 @@ class TrashCollector:
         target_base_detector: DetectorFn | None = None,
         target_arm_detector: DetectorFn | None = None,
         container_base_detector: DetectorFn | None = None,
+        grasp_verifier: GraspVerifierFn | None = None,
         target_label: str = "target",
         container_label: str = "container",
     ):
@@ -62,6 +68,7 @@ class TrashCollector:
         self._target_base = target_base_detector or detect_tissue_in_base
         self._target_arm = target_arm_detector or detect_tissue_in_arm
         self._container_base = container_base_detector or detect_box_in_base
+        self._grasp_verifier = grasp_verifier
         self._target_label = target_label
         self._container_label = container_label
 
@@ -71,22 +78,41 @@ class TrashCollector:
         label: str,
         *,
         max_steps: int = 18,
+        roam_waypoints: int | None = None,
     ) -> Detection | None:
-        """Rotate in place with arm tucked until detector finds target in base camera."""
-        for step in range(max_steps):
-            b_img, _ = self.client.wait_fresh_frames()
-            if b_img is not None:
-                det = detector(b_img)
-                if det is not None:
-                    print(f"[search:{label}] Found at ({det.cx:.0f}, {det.cy:.0f}) area={det.area:.0f}")
-                    if self.client.debugger is not None:
-                        self.client.debugger.log_detection("base", label, det)
-                    return det
-            print(f"[search:{label}] Step {step + 1}/{max_steps}: rotating...")
-            self.client.drive_base(
-                theta_deg_vel=self.cfg.search_rot_deg_vel, duration_s=0.5
-            )
-            time.sleep(0.15)
+        """Rotate in place (and optionally roam forward) until detector finds target."""
+        waypoints = (
+            self.cfg.max_roam_waypoints if roam_waypoints is None else roam_waypoints
+        )
+        for wp in range(waypoints + 1):
+            for step in range(max_steps):
+                b_img, _ = self.client.wait_fresh_frames()
+                if b_img is not None:
+                    det = detector(b_img)
+                    if det is not None:
+                        print(
+                            f"[search:{label}] Found at ({det.cx:.0f}, {det.cy:.0f}) area={det.area:.0f}"
+                        )
+                        if self.client.debugger is not None:
+                            self.client.debugger.log_detection("base", label, det)
+                        return det
+                print(
+                    f"[search:{label}] Waypoint {wp + 1}/{waypoints + 1} "
+                    f"step {step + 1}/{max_steps}: rotating..."
+                )
+                self.client.drive_base(
+                    theta_deg_vel=self.cfg.search_rot_deg_vel, duration_s=0.5
+                )
+                time.sleep(0.15)
+            if wp < waypoints:
+                print(
+                    f"[search:{label}] Not found in place; roaming forward "
+                    f"({wp + 1}/{waypoints})..."
+                )
+                self.client.drive_base(
+                    x_vel=self.cfg.roam_x_vel, duration_s=self.cfg.roam_duration_s
+                )
+                time.sleep(0.2)
         return None
 
     def approach_target(
@@ -180,7 +206,13 @@ class TrashCollector:
             )
             gpos = lifted.gripper_position or 0.0
             print(f"[pick] Post-lift gripper_position={gpos:.4f}")
-            if gpos > self.cfg.grasp_verify_threshold:
+            grasp_ok = gpos > self.cfg.grasp_verify_threshold
+            if grasp_ok and self._grasp_verifier is not None:
+                _, v_img = self.client.wait_fresh_frames()
+                if v_img is not None:
+                    grasp_ok = self._grasp_verifier(v_img)
+                    print(f"[pick] Visual grasp verify={grasp_ok}")
+            if grasp_ok:
                 return True
             print("[pick] Grasp verification failed, retrying...")
             self.client.set_gripper(self.cfg.grasp_open_cmd, max_speed=0.50)
@@ -190,17 +222,32 @@ class TrashCollector:
     def deposit_in_container(self) -> bool:
         """Tuck with held target, locate container, approach, and drop inside."""
         self.client.tuck(gripper_pos=self.cfg.grasp_closed_cmd)
-        if self.search_for_target(self._container_base, self._container_label) is None:
-            print(f"[deposit] Could not find {self._container_label}.")
-            return False
-        if not self.approach_target(
-            self._container_base,
-            self._container_label,
-            target_x=self.cfg.box_drop_x,
-            target_y=self.cfg.box_drop_y,
-            tol_m=0.09,
-        ):
-            print(f"[deposit] Could not align with {self._container_label}.")
+        aligned = False
+        for attempt in range(1, self.cfg.max_box_retries + 1):
+            if self.search_for_target(self._container_base, self._container_label) is None:
+                print(
+                    f"[deposit] Could not find {self._container_label} "
+                    f"(attempt {attempt}/{self.cfg.max_box_retries})."
+                )
+            elif not self.approach_target(
+                self._container_base,
+                self._container_label,
+                target_x=self.cfg.box_drop_x,
+                target_y=self.cfg.box_drop_y,
+                tol_m=0.09,
+            ):
+                print(
+                    f"[deposit] Could not align with {self._container_label} "
+                    f"(attempt {attempt}/{self.cfg.max_box_retries})."
+                )
+            else:
+                aligned = True
+                break
+            if attempt < self.cfg.max_box_retries:
+                print(f"[deposit] Stepping back to retry {self._container_label} search...")
+                self.client.drive_base(x_vel=-0.08, duration_s=0.6)
+                time.sleep(0.2)
+        if not aligned:
             return False
         self.client.move_to_topdown(
             (self.cfg.box_drop_x, self.cfg.box_drop_y, self.cfg.drop_z),

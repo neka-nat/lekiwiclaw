@@ -68,6 +68,7 @@ def main(argv: list[str] | None = None) -> None:
                 target_base_detector=jev.detect_target_base,
                 target_arm_detector=jev.detect_target_arm,
                 container_base_detector=jev.detect_container_base,
+                grasp_verifier=jev.verify_grasped,
                 target_label=args.target,
                 container_label=args.container,
             )
